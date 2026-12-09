@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.3.7
+
+### Security
+
+- Harden read-only SQL classification and reject stacked statements in query/explain tools.
+- Restrict read-only PRAGMA statements to a known-safe allowlist.
+- Reject SELECT INTO and data-modifying CTE/EXPLAIN queries in read paths.
+- SQL lexing is now engine-aware (PostgreSQL dollar quotes and E'' strings, MySQL `#`, `/*! */`, `/*M! */` comments and backslash escapes, SQLite brackets); input is rejected if any plausible interpretation contains more than one statement.
+- `EXPLAIN` is only treated as a read when it wraps SELECT/WITH/VALUES/TABLE.
+- SQLite read queries run with `PRAGMA query_only` enabled as defense in depth.
+- MySQL driver: `multipleStatements` is forced off and DSNs enabling it are rejected.
+- Fix: `PRAGMA` read statements no longer get a `LIMIT` appended by `execute_query`.
+- Add regression coverage for read-only safeguards.
+
+Read-only mode is an application-level safeguard, not a SQL sandbox. Use database credentials restricted to SELECT for untrusted queries; SQL functions can have side effects.
+
 ## 0.3.4
 
 ### Docs

@@ -36,6 +36,15 @@ describe('Query tools', () => {
       expect(data.columns).toContain('name')
     })
 
+    it('acepta SELECT [into] como identificador SQLite, no como escritura', async () => {
+      const result = await callTool(ctx.client, 'execute_query', {
+        sql: 'SELECT [into] FROM (SELECT 1 AS [into])',
+        include_schema_context: false,
+      })
+      expect(result.isError).toBeFalsy()
+      expect(JSON.parse(result.text).rows).toEqual([{ into: 1 }])
+    })
+
     it('aplica LIMIT por defecto', async () => {
       const result = await callTool(ctx.client, 'execute_query', {
         sql: 'SELECT * FROM users',
@@ -75,6 +84,85 @@ describe('Query tools', () => {
 
       expect(result.isError).toBe(true)
       expect(await readOnlyState()).toEqual(before)
+    })
+
+    for (const tool of ['execute_query', 'explain_query']) {
+      it.each(['read-write', 'read-only'])(`${tool} rechaza dollar quotes en identificadores en modo %s sin cambiar filas`, async (mode) => {
+        await callTool(ctx.client, 'conn_set', { name: 'test', key: 'mode', value: mode })
+        const readRows = async () => {
+          const check = await callTool(ctx.client, 'execute_query', {
+            sql: 'SELECT * FROM users ORDER BY id',
+            include_schema_context: false,
+          })
+          expect(check.isError).toBeFalsy()
+          return JSON.parse(check.text).rows
+        }
+        const before = await readRows()
+
+        const result = await callTool(ctx.client, tool, {
+          sql: 'SELECT 1 AS x$$; DELETE FROM users; SELECT 1 AS y$$',
+        })
+
+        // Check the database even when the tool incorrectly reports success.
+        expect(await readRows()).toEqual(before)
+        expect(result.isError).toBe(true)
+        expect(result.text).toContain(tool === 'execute_query' ? 'lectura' : 'unica sentencia')
+      })
+    }
+
+    for (const tool of ['execute_query', 'explain_query']) {
+      it.each([
+        'SELECT $a$; DELETE FROM users; SELECT $a$',
+        'SELECT 1 WHERE $a$ IS NULL; DELETE FROM users; SELECT $a$',
+      ])(`${tool} no ejecuta sentencias ocultas tras parametros SQLite $nombre$: %s`, async (sql) => {
+        const readCount = async () => {
+          const check = await callTool(ctx.client, 'execute_query', {
+            sql: 'SELECT COUNT(*) AS n FROM users',
+            include_schema_context: false,
+          })
+          return JSON.parse(check.text).rows[0].n
+        }
+        const result = await callTool(ctx.client, tool, { sql })
+        expect(await readCount()).toBe(2)
+        expect(result.isError).toBe(true)
+      })
+    }
+
+    it('SQLite: la lectura corre con query_only activado y se restaura despues, incluso con error', async () => {
+      const { SQLiteAdapter } = await import('../drivers/sqlite.js')
+      const { executeRead } = await import('../services/query-executor.js')
+      const driver = new SQLiteAdapter()
+      await driver.connect()
+      await driver.execute('CREATE TABLE t (id INTEGER)')
+      const log: string[] = []
+      const original = driver.execute.bind(driver)
+      driver.execute = async (sql: string, params?: unknown[]) => {
+        log.push(sql)
+        return original(sql, params)
+      }
+
+      await executeRead(driver, 'SELECT * FROM t')
+      expect(log[0]).toBe('PRAGMA query_only = 1')
+      expect(log.at(-1)).toBe('PRAGMA query_only = 0')
+
+      await expect(executeRead(driver, 'SELECT * FROM missing_table')).rejects.toThrow()
+      expect(log.at(-1)).toBe('PRAGMA query_only = 0')
+
+      // Mientras query_only esta activo el motor rechaza escrituras de verdad
+      await original('PRAGMA query_only = 1')
+      await expect(original('INSERT INTO t VALUES (1)')).rejects.toThrow()
+      await original('PRAGMA query_only = 0')
+      await original('INSERT INTO t VALUES (1)')
+      await driver.disconnect()
+    })
+
+    it('execute_query ejecuta PRAGMAs de lectura permitidos (sin inyectar LIMIT)', async () => {
+      const result = await callTool(ctx.client, 'execute_query', {
+        sql: 'PRAGMA table_info(users)',
+        include_schema_context: false,
+      })
+      expect(result.isError).toBeFalsy()
+      expect(JSON.parse(result.text).rowCount).toBe(3)
     })
 
     it('rechaza PRAGMA que modifica estado sin ejecutarlo', async () => {

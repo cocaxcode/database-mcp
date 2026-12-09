@@ -38,10 +38,12 @@ export class MySQLAdapter implements DatabaseDriver {
 
     const m = mysql2 as { createConnection: (config: unknown) => Promise<unknown> }
 
+    // multipleStatements permitiria apilar sentencias saltandose el modo read-only.
     if (this.dsn) {
+      assertNoMultipleStatements(this.dsn)
       this.connection = await m.createConnection(this.dsn)
     } else if (this.config) {
-      this.connection = await m.createConnection(this.config)
+      this.connection = await m.createConnection({ ...(this.config as object), multipleStatements: false })
     } else {
       throw new Error('MySQL requiere DSN o campos de conexion (host, database, user)')
     }
@@ -108,5 +110,32 @@ export class MySQLAdapter implements DatabaseDriver {
       const message = error instanceof Error ? error.message : String(error)
       throw new Error(`Error SQL (${executionTimeMs}ms): ${message}`)
     }
+  }
+}
+
+/**
+ * Rechaza DSN que activen multipleStatements. Se decodifica la URL (la clave y el valor pueden
+ * ir codificados, en cualquier capitalizacion) y solo se aceptan los valores false / 0 / vacio.
+ */
+function assertNoMultipleStatements(dsn: string): void {
+  const fail = () => {
+    throw new Error('multipleStatements no esta soportado: permitiria apilar sentencias')
+  }
+  let params: URLSearchParams
+  try {
+    params = new URL(dsn).searchParams
+  } catch {
+    // DSN que no es una URL valida: cualquier mencion se considera sospechosa
+    let decoded = dsn
+    try {
+      decoded = decodeURIComponent(dsn)
+    } catch {
+      /* se usa el texto sin decodificar */
+    }
+    if (/multiple\s*statements/i.test(decoded)) fail()
+    return
+  }
+  for (const [key, value] of params) {
+    if (key.trim().toLowerCase() === 'multiplestatements' && !/^(false|0)?$/i.test(value.trim())) fail()
   }
 }

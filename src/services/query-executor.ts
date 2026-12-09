@@ -3,6 +3,21 @@ import type { QueryResult } from '../lib/types.js'
 import { classifySql, hasMultipleStatements } from '../utils/sql-classifier.js'
 
 /**
+ * Defensa en profundidad: en SQLite activa `query_only` mientras dura la lectura, de modo
+ * que el propio motor rechace cualquier escritura aunque el clasificador de SQL fallase.
+ * (PostgreSQL/MySQL: la garantia sigue dependiendo del clasificador y de las credenciales.)
+ */
+async function runReadOnly<T>(driver: DatabaseDriver, fn: () => Promise<T>): Promise<T> {
+  if (driver.type !== 'sqlite') return fn()
+  await driver.execute('PRAGMA query_only = 1')
+  try {
+    return await fn()
+  } finally {
+    await driver.execute('PRAGMA query_only = 0')
+  }
+}
+
+/**
  * Ejecuta una consulta read-only. Inyecta LIMIT si no existe.
  */
 export async function executeRead(
@@ -11,15 +26,17 @@ export async function executeRead(
   params?: unknown[],
   limit?: number,
 ): Promise<QueryResult> {
-  const sqlType = classifySql(sql)
+  const sqlType = classifySql(sql, driver.type)
   if (sqlType !== 'read') {
     throw new Error('execute_query solo acepta consultas de lectura (SELECT, SHOW, etc.)')
   }
 
   const effectiveLimit = limit ?? 100
-  const finalSql = injectLimit(sql, effectiveLimit)
+  // PRAGMA/SHOW/DESCRIBE/EXPLAIN no admiten LIMIT: se ejecutan tal cual.
+  const takesLimit = /^\s*(SELECT|WITH)\b/i.test(sql.replace(/^(\s|--[^\n]*\n|\/\*[\s\S]*?\*\/)*/, ''))
+  const finalSql = takesLimit ? injectLimit(sql, effectiveLimit) : sql.trim().replace(/;+\s*$/, '')
 
-  return driver.execute(finalSql, params)
+  return runReadOnly(driver, () => driver.execute(finalSql, params))
 }
 
 /**
@@ -31,7 +48,7 @@ export async function executeMutation(
   sql: string,
   params?: unknown[],
 ): Promise<QueryResult> {
-  const sqlType = classifySql(sql)
+  const sqlType = classifySql(sql, driver.type)
   if (sqlType === 'read') {
     throw new Error('execute_mutation no acepta consultas de lectura. Usa execute_query.')
   }
@@ -51,11 +68,11 @@ export async function executeExplain(
   let explainSql: string
 
   // EXPLAIN solo envuelve una sentencia: sin esto, `SELECT 1; DROP ...` se ejecutaria entera.
-  if (hasMultipleStatements(sql)) {
+  if (hasMultipleStatements(sql, driver.type)) {
     throw new Error('explain_query solo acepta una unica sentencia SQL')
   }
   // ANALYZE ejecuta realmente la sentencia: solo se permite sobre lecturas.
-  if (analyze && classifySql(sql) !== 'read') {
+  if (analyze && classifySql(sql, driver.type) !== 'read') {
     throw new Error('explain_query con analyze solo acepta consultas de lectura (SELECT, SHOW, etc.)')
   }
 
@@ -77,7 +94,7 @@ export async function executeExplain(
       explainSql = `EXPLAIN ${sql}`
   }
 
-  return driver.execute(explainSql, params)
+  return runReadOnly(driver, () => driver.execute(explainSql, params))
 }
 
 /**

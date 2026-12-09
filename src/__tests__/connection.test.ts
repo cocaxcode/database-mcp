@@ -102,3 +102,18 @@ describe('Connection tools', () => {
     expect(clear.text).toContain('eliminada')
   })
 })
+
+describe('MySQL DSN multipleStatements guard', async () => {
+  const { MySQLAdapter } = await import('../drivers/mysql.js')
+  it.each([
+    'mysql://u:p@localhost/db?multipleStatements=true',
+    'mysql://u:p@localhost/db?multipleStatements=%74rue',
+    'mysql://u:p@localhost/db?multiple%53tatements=true',
+    'mysql://u:p@localhost/db?multipleStatements=yes',
+    'mysql://u:p@localhost/db?MULTIPLESTATEMENTS=1',
+    'mysql://u:p@localhost/db?x=1&multipleStatements=%201',
+  ])('rechaza el DSN %s', async (dsn) => {
+    const driver = new MySQLAdapter({ dsn })
+    await expect(driver.connect()).rejects.toThrow(/multipleStatements/)
+  })
+})

@@ -6,12 +6,12 @@
     "url": "https://github.com/cocaxcode/database-mcp",
     "source": "github"
   },
-  "version": "0.3.6",
+  "version": "0.3.7",
   "packages": [
     {
       "registryType": "npm",
       "identifier": "@cocaxcode/database-mcp",
-      "version": "0.3.6",
+      "version": "0.3.7",
       "runtimeHint": "npx",
       "transport": {
         "type": "stdio"
