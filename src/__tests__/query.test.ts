@@ -52,6 +52,53 @@ describe('Query tools', () => {
       expect(result.isError).toBe(true)
       expect(result.text).toContain('lectura')
     })
+
+    async function readOnlyState(): Promise<{ names: string[]; version: number }> {
+      const check = await callTool(ctx.client, 'execute_query', {
+        sql: 'SELECT name, (SELECT user_version FROM pragma_user_version) AS v FROM users ORDER BY id',
+        include_schema_context: false,
+      })
+      const data = JSON.parse(check.text)
+      return {
+        names: data.rows.map((r: { name: string }) => r.name),
+        version: data.rows[0].v,
+      }
+    }
+
+    it('rechaza sentencias apiladas en modo read-only sin ejecutar nada', async () => {
+      await callTool(ctx.client, 'conn_set', { name: 'test', key: 'mode', value: 'read-only' })
+      const before = await readOnlyState()
+
+      const result = await callTool(ctx.client, 'execute_query', {
+        sql: "SELECT 1; UPDATE users SET name = 'hacked'; SELECT 2",
+      })
+
+      expect(result.isError).toBe(true)
+      expect(await readOnlyState()).toEqual(before)
+    })
+
+    it('rechaza PRAGMA que modifica estado sin ejecutarlo', async () => {
+      await callTool(ctx.client, 'conn_set', { name: 'test', key: 'mode', value: 'read-only' })
+      const before = await readOnlyState()
+
+      const result = await callTool(ctx.client, 'execute_query', { sql: 'PRAGMA user_version = 42' })
+
+      expect(result.isError).toBe(true)
+      expect(await readOnlyState()).toEqual(before)
+    })
+
+    it('explain_query no ejecuta sentencias apiladas', async () => {
+      const result = await callTool(ctx.client, 'explain_query', {
+        sql: 'SELECT 1; DELETE FROM users',
+      })
+
+      expect(result.isError).toBe(true)
+      const check = await callTool(ctx.client, 'execute_query', {
+        sql: 'SELECT COUNT(*) AS n FROM users',
+        include_schema_context: false,
+      })
+      expect(JSON.parse(check.text).rows[0].n).toBe(2)
+    })
   })
 
   describe('execute_mutation', () => {

@@ -1,6 +1,6 @@
 import type { DatabaseDriver } from '../drivers/interface.js'
 import type { QueryResult } from '../lib/types.js'
-import { classifySql } from '../utils/sql-classifier.js'
+import { classifySql, hasMultipleStatements } from '../utils/sql-classifier.js'
 
 /**
  * Ejecuta una consulta read-only. Inyecta LIMIT si no existe.
@@ -49,6 +49,15 @@ export async function executeExplain(
   analyze?: boolean,
 ): Promise<QueryResult> {
   let explainSql: string
+
+  // EXPLAIN solo envuelve una sentencia: sin esto, `SELECT 1; DROP ...` se ejecutaria entera.
+  if (hasMultipleStatements(sql)) {
+    throw new Error('explain_query solo acepta una unica sentencia SQL')
+  }
+  // ANALYZE ejecuta realmente la sentencia: solo se permite sobre lecturas.
+  if (analyze && classifySql(sql) !== 'read') {
+    throw new Error('explain_query con analyze solo acepta consultas de lectura (SELECT, SHOW, etc.)')
+  }
 
   switch (driver.type) {
     case 'postgresql':

@@ -65,4 +65,72 @@ describe('classifySql', () => {
   it('maneja SQL vacio como write', () => {
     expect(classifySql('')).toBe('write')
   })
+
+  describe('read-only bypass hardening', () => {
+    it('rechaza multiples sentencias aunque empiecen por SELECT', () => {
+      expect(classifySql("SELECT 1; UPDATE t SET a = 1")).toBe('write')
+      expect(classifySql('SELECT 1; DROP TABLE t')).toBe('write')
+      expect(classifySql('SHOW TABLES; DELETE FROM t')).toBe('write')
+      expect(classifySql('SELECT 1;\n-- x\nINSERT INTO t VALUES (1)')).toBe('write')
+    })
+
+    it('acepta una sola sentencia con punto y coma final', () => {
+      expect(classifySql('SELECT 1;')).toBe('read')
+      expect(classifySql('SELECT 1;  -- fin')).toBe('read')
+    })
+
+    it('ignora punto y coma dentro de strings y comentarios', () => {
+      expect(classifySql("SELECT ';' AS x")).toBe('read')
+      expect(classifySql("SELECT 'it''s; ok' AS x")).toBe('read')
+      expect(classifySql('SELECT 1 /* a; b */')).toBe('read')
+    })
+
+    it('no se deja engañar por strings que ocultan sentencias', () => {
+      expect(classifySql("SELECT 'a'; UPDATE t SET a = 1; SELECT 'b'")).toBe('write')
+    })
+
+    it('PRAGMA que modifica estado es write', () => {
+      expect(classifySql('PRAGMA user_version = 42')).toBe('write')
+      expect(classifySql('PRAGMA user_version(42)')).toBe('write')
+      expect(classifySql('PRAGMA journal_mode(wal)')).toBe('write')
+      expect(classifySql('PRAGMA writable_schema = 1')).toBe('write')
+      expect(classifySql('PRAGMA foreign_keys = OFF')).toBe('write')
+    })
+
+    it('PRAGMA de solo lectura sigue siendo read', () => {
+      expect(classifySql('PRAGMA table_info(users)')).toBe('read')
+      expect(classifySql('PRAGMA index_list("users")')).toBe('read')
+      expect(classifySql('PRAGMA foreign_key_list(users)')).toBe('read')
+      expect(classifySql('PRAGMA user_version')).toBe('read')
+      expect(classifySql('PRAGMA main.table_info(users)')).toBe('read')
+    })
+
+    it('SELECT ... INTO crea tablas o ficheros: write', () => {
+      expect(classifySql('SELECT * INTO copia FROM users')).toBe('write')
+      expect(classifySql("SELECT * FROM users INTO OUTFILE '/tmp/x'")).toBe('write')
+    })
+
+    it('EXPLAIN ANALYZE de DML es write', () => {
+      expect(classifySql('EXPLAIN ANALYZE DELETE FROM users')).toBe('write')
+      expect(classifySql('EXPLAIN SELECT * FROM users')).toBe('read')
+    })
+
+    it('CTE con DML sigue siendo write', () => {
+      expect(classifySql('WITH d AS (DELETE FROM t RETURNING *) SELECT * FROM d')).toBe('write')
+    })
+
+    it('no se deja evadir con saltos de linea, comentarios o dollar-quoting', () => {
+      expect(classifySql('SELECT 1\n;\nUPDATE t SET a = 1')).toBe('write')
+      expect(classifySql('SELECT/**/1;/**/DELETE FROM t')).toBe('write')
+      expect(classifySql('select 1 ; update t set a = 1')).toBe('write')
+      expect(classifySql('SELECT $$;$$; DROP TABLE t')).toBe('write')
+      expect(classifySql("SELECT 'a\\'; DELETE FROM t; --'")).toBe('write')
+      expect(classifySql('SELECT "a;b" FROM t')).toBe('read')
+    })
+
+    it('no marca como write funciones legitimas', () => {
+      expect(classifySql("SELECT REPLACE(name, 'a', 'b') FROM users")).toBe('read')
+      expect(classifySql('SELECT updated_at, deleted_at FROM users')).toBe('read')
+    })
+  })
 })
