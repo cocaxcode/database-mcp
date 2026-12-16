@@ -1,10 +1,11 @@
 import type { DatabaseDriver } from './interface.js'
-import type { QueryResult } from '../lib/types.js'
+import type { QueryResult, SslMode } from '../lib/types.js'
 
 export class MySQLAdapter implements DatabaseDriver {
   readonly type = 'mysql' as const
   private connection: unknown = null
   private readonly dsn?: string
+  private readonly ssl?: SslMode
   private readonly config?: {
     host: string
     port: number
@@ -13,8 +14,9 @@ export class MySQLAdapter implements DatabaseDriver {
     password: string
   }
 
-  constructor(options: { dsn?: string; host?: string; port?: number; database?: string; user?: string; password?: string }) {
+  constructor(options: { dsn?: string; host?: string; port?: number; database?: string; user?: string; password?: string; ssl?: SslMode }) {
     this.dsn = options.dsn
+    this.ssl = options.ssl
     if (!options.dsn && options.host) {
       this.config = {
         host: options.host,
@@ -39,11 +41,15 @@ export class MySQLAdapter implements DatabaseDriver {
     const m = mysql2 as { createConnection: (config: unknown) => Promise<unknown> }
 
     // multipleStatements permitiria apilar sentencias saltandose el modo read-only.
+    const sslOpt = mysqlSslOption(this.ssl)
+    const sslPart = sslOpt === undefined ? {} : { ssl: sslOpt }
     if (this.dsn) {
       assertNoMultipleStatements(this.dsn)
-      this.connection = await m.createConnection(this.dsn)
+      this.connection = sslOpt === undefined
+        ? await m.createConnection(this.dsn)
+        : await m.createConnection({ uri: this.dsn, ...sslPart, multipleStatements: false })
     } else if (this.config) {
-      this.connection = await m.createConnection({ ...(this.config as object), multipleStatements: false })
+      this.connection = await m.createConnection({ ...(this.config as object), ...sslPart, multipleStatements: false })
     } else {
       throw new Error('MySQL requiere DSN o campos de conexion (host, database, user)')
     }
@@ -138,4 +144,10 @@ function assertNoMultipleStatements(dsn: string): void {
   for (const [key, value] of params) {
     if (key.trim().toLowerCase() === 'multiplestatements' && !/^(false|0)?$/i.test(value.trim())) fail()
   }
+}
+
+/** Traduce el modo SSL a la opcion `ssl` de mysql2. undefined = respetar DSN/defecto. */
+export function mysqlSslOption(ssl?: SslMode): { rejectUnauthorized: boolean } | undefined {
+  if (!ssl || ssl === 'disable') return undefined
+  return { rejectUnauthorized: ssl === 'verify-full' }
 }

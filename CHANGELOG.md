@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.3.8
+
+### Added
+
+- SSL/TLS option for PostgreSQL and MySQL connections: `ssl` = `disable` | `require` | `verify-full` in `conn_create` and `conn_set` (works with DSN or individual fields, no need to rewrite the DSN or expose the password).
+
+### Fixed
+
+- `conn_set` on the active connection now closes it so connection changes (host, password, ssl...) apply on the next query.
+
 ## 0.3.7
 
 ### Security

@@ -2,7 +2,8 @@ import { z } from 'zod'
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import type { Storage } from '../lib/storage.js'
 import type { ConnectionManager } from '../services/connection-manager.js'
-import type { Connection, ConnectionType, ConnectionMode } from '../lib/types.js'
+import type { Connection, ConnectionType, ConnectionMode, SslMode } from '../lib/types.js'
+import { SSL_MODES } from '../lib/types.js'
 import { resolveDriver } from '../drivers/registry.js'
 import { text, error } from '../lib/response.js'
 
@@ -27,6 +28,7 @@ export function registerConnectionTools(
       user: z.string().optional().describe('Usuario'),
       password: z.string().optional().describe('Password'),
       filepath: z.string().optional().describe('Ruta al archivo SQLite (omitir para :memory:)'),
+      ssl: z.enum(['disable', 'require', 'verify-full']).optional().describe('SSL/TLS para PostgreSQL/MySQL: require (cifrado, p. ej. Azure/AWS RDS), verify-full (cifrado + verificar certificado), disable. Omitir = defecto del driver/DSN'),
     },
     async (params) => {
       try {
@@ -48,6 +50,7 @@ export function registerConnectionTools(
           user: params.user,
           password: params.password,
           filepath: params.filepath,
+          ssl: params.ssl as SslMode | undefined,
           group: params.group,
           createdAt: now,
           updatedAt: now,
@@ -116,12 +119,12 @@ export function registerConnectionTools(
     'Actualiza un campo de una conexion existente.',
     {
       name: z.string().describe('Nombre de la conexion'),
-      key: z.string().describe('Campo a actualizar (host, port, database, user, password, dsn, filepath, mode)'),
+      key: z.string().describe('Campo a actualizar (host, port, database, user, password, dsn, filepath, mode, ssl). ssl: disable | require | verify-full. No hace falta reescribir el DSN para activar SSL'),
       value: z.string().describe('Nuevo valor'),
     },
     async (params) => {
       try {
-        const validKeys = ['host', 'port', 'database', 'user', 'password', 'dsn', 'filepath', 'mode']
+        const validKeys = ['host', 'port', 'database', 'user', 'password', 'dsn', 'filepath', 'mode', 'ssl']
         if (!validKeys.includes(params.key)) {
           return error(`Campo invalido '${params.key}'. Campos validos: ${validKeys.join(', ')}`)
         }
@@ -129,6 +132,10 @@ export function registerConnectionTools(
         // Validar valor de mode
         if (params.key === 'mode' && params.value !== 'read-only' && params.value !== 'read-write') {
           return error(`Valor invalido para mode: '${params.value}'. Valores validos: read-only, read-write`)
+        }
+
+        if (params.key === 'ssl' && !SSL_MODES.includes(params.value as SslMode)) {
+          return error(`Valor invalido para ssl: '${params.value}'. Valores validos: ${SSL_MODES.join(', ')}`)
         }
 
         const update: Record<string, unknown> = {}
@@ -143,6 +150,10 @@ export function registerConnectionTools(
         }
 
         await storage.updateConnection(params.name, update as Partial<Connection>)
+        // Si cambian datos de conexion (no el modo) y esta abierta, cerrarla para aplicar el cambio en la siguiente consulta
+        if (params.key !== 'mode' && manager.getActiveConnectionName() === params.name) {
+          await manager.disconnectActive()
+        }
         return text(`Campo '${params.key}' actualizado en conexion '${params.name}'`)
       } catch (e) {
         return error(e instanceof Error ? e.message : String(e))

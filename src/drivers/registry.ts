@@ -20,6 +20,7 @@ export function resolveDriver(conn: Connection): DatabaseDriver {
         database: conn.database,
         user: conn.user,
         password: conn.password,
+        ssl: conn.ssl,
       })
 
     case 'mysql':
@@ -30,6 +31,7 @@ export function resolveDriver(conn: Connection): DatabaseDriver {
         database: conn.database,
         user: conn.user,
         password: conn.password,
+        ssl: conn.ssl,
       })
 
     default:

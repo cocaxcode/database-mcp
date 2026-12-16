@@ -1,11 +1,12 @@
 import type { DatabaseDriver } from './interface.js'
-import type { QueryResult } from '../lib/types.js'
+import type { QueryResult, SslMode } from '../lib/types.js'
 
 export class PostgresAdapter implements DatabaseDriver {
   readonly type = 'postgresql' as const
   private sql: unknown = null
   private connected = false
   private readonly dsn?: string
+  private readonly ssl?: SslMode
   private readonly config?: {
     host: string
     port: number
@@ -14,8 +15,9 @@ export class PostgresAdapter implements DatabaseDriver {
     password: string
   }
 
-  constructor(options: { dsn?: string; host?: string; port?: number; database?: string; user?: string; password?: string }) {
+  constructor(options: { dsn?: string; host?: string; port?: number; database?: string; user?: string; password?: string; ssl?: SslMode }) {
     this.dsn = options.dsn
+    this.ssl = options.ssl
     if (!options.dsn && options.host) {
       this.config = {
         host: options.host,
@@ -41,8 +43,9 @@ export class PostgresAdapter implements DatabaseDriver {
       ? postgres
       : (postgres as { default: unknown }).default
 
+    const sslOpt = postgresSslOption(this.ssl)
     if (this.dsn) {
-      this.sql = (pgFn as (dsn: string) => unknown)(this.dsn)
+      this.sql = (pgFn as (dsn: string, options?: object) => unknown)(this.dsn, sslOpt === undefined ? undefined : { ssl: sslOpt })
     } else if (this.config) {
       this.sql = (pgFn as (options: object) => unknown)({
         host: this.config.host,
@@ -50,6 +53,7 @@ export class PostgresAdapter implements DatabaseDriver {
         database: this.config.database,
         username: this.config.user,
         password: this.config.password,
+        ...(sslOpt === undefined ? {} : { ssl: sslOpt }),
       })
     } else {
       throw new Error('PostgreSQL requiere DSN o campos de conexion (host, database, user)')
@@ -112,4 +116,11 @@ export class PostgresAdapter implements DatabaseDriver {
       throw new Error(`Error SQL (${executionTimeMs}ms): ${message}`)
     }
   }
+}
+
+/** Traduce el modo SSL a la opcion `ssl` de postgres.js. undefined = respetar DSN/defecto. */
+export function postgresSslOption(ssl?: SslMode): false | 'require' | 'verify-full' | undefined {
+  if (!ssl) return undefined
+  if (ssl === 'disable') return false
+  return ssl
 }

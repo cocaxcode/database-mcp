@@ -2,6 +2,9 @@
 
 export type ConnectionType = 'postgresql' | 'mysql' | 'sqlite'
 export type ConnectionMode = 'read-only' | 'read-write'
+/** SSL/TLS: disable, require (cifra sin verificar certificado), verify-full (cifra y verifica certificado y host) */
+export type SslMode = 'disable' | 'require' | 'verify-full'
+export const SSL_MODES: SslMode[] = ['disable', 'require', 'verify-full']
 
 export interface Connection {
   name: string
@@ -17,6 +20,8 @@ export interface Connection {
   password?: string
   /** Ruta al archivo SQLite */
   filepath?: string
+  /** SSL/TLS (PostgreSQL y MySQL). Si se omite, se respeta el DSN/driver por defecto */
+  ssl?: SslMode
   /** Grupo al que pertenece (obligatorio) */
   group: string
   createdAt: string
