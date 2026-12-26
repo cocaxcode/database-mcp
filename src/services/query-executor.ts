@@ -3,15 +3,15 @@ import type { QueryResult } from '../lib/types.js'
 import { classifySql, hasMultipleStatements } from '../utils/sql-classifier.js'
 
 /**
- * Defensa en profundidad: en SQLite activa `query_only` mientras dura la lectura, de modo
- * que el propio motor rechace cualquier escritura aunque el clasificador de SQL fallase.
- * (PostgreSQL/MySQL: la garantia sigue dependiendo del clasificador y de las credenciales.)
+ * Defensa en profundidad: el propio motor rechaza escrituras aunque el clasificador de SQL
+ * fallase. PostgreSQL/MySQL usan una transaccion de solo lectura; SQLite, `query_only`.
  */
-async function runReadOnly<T>(driver: DatabaseDriver, fn: () => Promise<T>): Promise<T> {
-  if (driver.type !== 'sqlite') return fn()
+async function runReadOnly(driver: DatabaseDriver, sql: string, params?: unknown[]): Promise<QueryResult> {
+  if (driver.executeReadOnly) return driver.executeReadOnly(sql, params)
+  if (driver.type !== 'sqlite') return driver.execute(sql, params)
   await driver.execute('PRAGMA query_only = 1')
   try {
-    return await fn()
+    return await driver.execute(sql, params)
   } finally {
     await driver.execute('PRAGMA query_only = 0')
   }
@@ -36,7 +36,7 @@ export async function executeRead(
   const takesLimit = /^\s*(SELECT|WITH)\b/i.test(sql.replace(/^(\s|--[^\n]*\n|\/\*[\s\S]*?\*\/)*/, ''))
   const finalSql = takesLimit ? injectLimit(sql, effectiveLimit) : sql.trim().replace(/;+\s*$/, '')
 
-  return runReadOnly(driver, () => driver.execute(finalSql, params))
+  return runReadOnly(driver, finalSql, params)
 }
 
 /**
@@ -94,7 +94,7 @@ export async function executeExplain(
       explainSql = `EXPLAIN ${sql}`
   }
 
-  return runReadOnly(driver, () => driver.execute(explainSql, params))
+  return runReadOnly(driver, explainSql, params)
 }
 
 /**

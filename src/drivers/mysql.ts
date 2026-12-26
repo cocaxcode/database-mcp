@@ -4,6 +4,7 @@ import type { QueryResult, SslMode } from '../lib/types.js'
 export class MySQLAdapter implements DatabaseDriver {
   readonly type = 'mysql' as const
   private connection: unknown = null
+  private queue: Promise<unknown> = Promise.resolve()
   private readonly dsn?: string
   private readonly ssl?: SslMode
   private readonly config?: {
@@ -76,6 +77,32 @@ export class MySQLAdapter implements DatabaseDriver {
   }
 
   async execute(sql: string, params?: unknown[]): Promise<QueryResult> {
+    return this.serialize(() => this.run(sql, params))
+  }
+
+  async executeReadOnly(sql: string, params?: unknown[]): Promise<QueryResult> {
+    return this.serialize(async () => {
+      if (!this.connection) {
+        throw new Error('No hay conexion MySQL activa')
+      }
+      const conn = this.connection as { query: (sql: string) => Promise<unknown> }
+      await conn.query('START TRANSACTION READ ONLY')
+      try {
+        return await this.run(sql, params)
+      } finally {
+        await conn.query('ROLLBACK').catch(() => {})
+      }
+    })
+  }
+
+  /** Hay una sola conexion: sin cola, una mutacion concurrente caeria en la transaccion de lectura. */
+  private serialize<T>(task: () => Promise<T>): Promise<T> {
+    const result = this.queue.then(task)
+    this.queue = result.catch(() => {})
+    return result
+  }
+
+  private async run(sql: string, params?: unknown[]): Promise<QueryResult> {
     if (!this.connection) {
       throw new Error('No hay conexion MySQL activa')
     }

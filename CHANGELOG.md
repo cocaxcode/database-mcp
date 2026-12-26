@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Security
+
+- PostgreSQL and MySQL read queries (`execute_query`, `explain_query`) now run inside an engine-level read-only transaction, as defense in depth. `execute_mutation` is unchanged.
+- MySQL: DDL statements commit implicitly, so for DDL the SQL classifier remains the safeguard.
+
 ## 0.3.8
 
 ### Added

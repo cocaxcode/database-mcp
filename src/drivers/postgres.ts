@@ -1,6 +1,13 @@
 import type { DatabaseDriver } from './interface.js'
 import type { QueryResult, SslMode } from '../lib/types.js'
 
+type PgResult = unknown[] & { count?: number; columns?: Array<{ name: string }> }
+
+interface PgClient {
+  unsafe: (sql: string, params?: unknown[], options?: { simple?: boolean }) => Promise<PgResult>
+  begin: (mode: string, fn: (tx: PgClient) => Promise<PgResult>) => Promise<PgResult>
+}
+
 export class PostgresAdapter implements DatabaseDriver {
   readonly type = 'postgresql' as const
   private sql: unknown = null
@@ -83,17 +90,25 @@ export class PostgresAdapter implements DatabaseDriver {
   }
 
   async execute(sql: string, params?: unknown[]): Promise<QueryResult> {
+    return this.run((pg) => pg.unsafe(sql, params))
+  }
+
+  async executeReadOnly(sql: string, params?: unknown[]): Promise<QueryResult> {
+    // simple: false usa el protocolo extendido, que admite una sola sentencia:
+    // asi un `COMMIT; DELETE ...` no puede salirse de la transaccion.
+    return this.run((pg) => pg.begin('read only', (tx) => tx.unsafe(sql, params ?? [], { simple: false })))
+  }
+
+  private async run(query: (pg: PgClient) => Promise<PgResult>): Promise<QueryResult> {
     if (!this.sql) {
       throw new Error('No hay conexion PostgreSQL activa')
     }
 
     const start = performance.now()
-    const pg = this.sql as {
-      unsafe: (sql: string, params?: unknown[]) => Promise<unknown[] & { count?: number; columns?: Array<{ name: string }> }>
-    }
+    const pg = this.sql as PgClient
 
     try {
-      const result = await pg.unsafe(sql, params)
+      const result = await query(pg)
       const executionTimeMs = Math.round(performance.now() - start)
 
       const rows = Array.isArray(result) ? result as Record<string, unknown>[] : []
