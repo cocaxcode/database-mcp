@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.11
+
+### Security
+
+- Update vulnerable dependencies (npm audit).
+
 ## 0.3.10
 
 ### Security

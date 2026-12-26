@@ -1,6 +1,6 @@
 {
   "name": "@cocaxcode/database-mcp",
-  "version": "0.3.10",
+  "version": "0.3.11",
   "mcpName": "io.github.cocaxcode/database-mcp",
   "description": "MCP server for database connectivity. Multi-DB (PostgreSQL, MySQL, SQLite), connection management, schema introspection, query execution with token-optimized responses, rollback, history, elicitation for destructive ops, and prepared statements. Zero config.",
   "type": "module",
@@ -71,7 +71,7 @@
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",
-    "mysql2": "^3.24.6",
+    "mysql2": "^3.27.0",
     "postgres": "^3.4.0",
     "zod": "^4.6.7"
   },
