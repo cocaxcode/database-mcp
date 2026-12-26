@@ -4,17 +4,11 @@ import { classifySql, hasMultipleStatements } from '../utils/sql-classifier.js'
 
 /**
  * Defensa en profundidad: el propio motor rechaza escrituras aunque el clasificador de SQL
- * fallase. PostgreSQL/MySQL usan una transaccion de solo lectura; SQLite, `query_only`.
+ * fallase. PostgreSQL usa una transaccion de solo lectura; MySQL, ademas, la sesion; SQLite, `query_only`.
  */
 async function runReadOnly(driver: DatabaseDriver, sql: string, params?: unknown[]): Promise<QueryResult> {
   if (driver.executeReadOnly) return driver.executeReadOnly(sql, params)
-  if (driver.type !== 'sqlite') return driver.execute(sql, params)
-  await driver.execute('PRAGMA query_only = 1')
-  try {
-    return await driver.execute(sql, params)
-  } finally {
-    await driver.execute('PRAGMA query_only = 0')
-  }
+  return driver.execute(sql, params)
 }
 
 /**

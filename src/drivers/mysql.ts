@@ -86,13 +86,27 @@ export class MySQLAdapter implements DatabaseDriver {
         throw new Error('No hay conexion MySQL activa')
       }
       const conn = this.connection as { query: (sql: string) => Promise<unknown> }
-      await conn.query('START TRANSACTION READ ONLY')
+      // La transaccion sola no basta: un DDL hace commit implicito y se saltaria el READ ONLY.
+      // El ajuste de sesion sobrevive a ese commit.
+      const wasReadOnly = await this.sessionIsReadOnly()
+      await conn.query('SET SESSION TRANSACTION READ ONLY')
       try {
+        await conn.query('START TRANSACTION READ ONLY')
         return await this.run(sql, params)
       } finally {
         await conn.query('ROLLBACK').catch(() => {})
+        if (!wasReadOnly) await conn.query('SET SESSION TRANSACTION READ WRITE').catch(() => {})
       }
     })
+  }
+
+  private async sessionIsReadOnly(): Promise<boolean> {
+    const conn = this.connection as { query: (sql: string) => Promise<unknown> }
+    // tx_read_only es el nombre en MariaDB y MySQL antiguos
+    const result = (await conn.query(
+      "SHOW SESSION VARIABLES WHERE Variable_name IN ('transaction_read_only', 'tx_read_only')",
+    )) as [Array<{ Value: string }>?]
+    return result?.[0]?.some((row) => row.Value === 'ON') ?? false
   }
 
   /** Hay una sola conexion: sin cola, una mutacion concurrente caeria en la transaccion de lectura. */

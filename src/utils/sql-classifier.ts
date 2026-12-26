@@ -14,6 +14,9 @@ interface LexOptions {
   bracket: boolean; // [identificador] (SQLite)
   backslash: boolean; // \\ escapa dentro de strings (MySQL, E'' de PostgreSQL)
   mysqlComments: boolean; // # es comentario, "--" exige espacio y /*! ... */ es SQL ejecutable
+  nested?: boolean; // los comentarios de bloque anidan (PostgreSQL)
+  eStrings?: boolean; // \\ escapa solo en E'...' (PostgreSQL con standard_conforming_strings)
+  tclParams?: boolean; // $nombre(...) es un unico parametro (SQLite)
 }
 
 /**
@@ -26,6 +29,7 @@ function lexVariants(dialect?: SqlDialect): LexOptions[] {
   const pg: LexOptions[] = [
     { dollar: true, bracket: false, backslash: false, mysqlComments: false },
     { dollar: true, bracket: false, backslash: true, mysqlComments: false },
+    { dollar: true, bracket: false, backslash: false, mysqlComments: false, nested: true, eStrings: true },
   ];
   const my: LexOptions[] = [
     { dollar: false, bracket: false, backslash: true, mysqlComments: true },
@@ -33,6 +37,7 @@ function lexVariants(dialect?: SqlDialect): LexOptions[] {
   ];
   const lite: LexOptions[] = [
     { dollar: false, bracket: true, backslash: false, mysqlComments: false },
+    { dollar: false, bracket: true, backslash: false, mysqlComments: false, tclParams: true },
   ];
   if (dialect === "postgresql") return pg;
   if (dialect === "mysql") return my;
@@ -58,7 +63,7 @@ function stripLiteralsAndComments(sql: string, opts: LexOptions): string {
 
     // Comentario de linea: en MySQL "--" exige un espacio/control despues y "#" tambien comenta
     const dashComment =
-      c === "-" && next === "-" && (!opts.mysqlComments || i + 2 >= n || /[\s\x00-\x1f]/.test(sql[i + 2]));
+      c === "-" && next === "-" && (!opts.mysqlComments || i + 2 >= n || /[ \x00-\x1f]/.test(sql[i + 2]));
     if (dashComment || (opts.mysqlComments && c === "#")) {
       while (i < n && sql[i] !== "\n") i++;
       out += " ";
@@ -80,8 +85,19 @@ function stripLiteralsAndComments(sql: string, opts: LexOptions): string {
     }
     // Comentario de bloque
     if (c === "/" && next === "*") {
-      const end = sql.indexOf("*/", i + 2);
-      i = end === -1 ? n : end + 2;
+      let depth = 1;
+      i += 2;
+      while (i < n && depth > 0) {
+        if (sql[i] === "*" && sql[i + 1] === "/") {
+          depth--;
+          i += 2;
+        } else if (opts.nested && sql[i] === "/" && sql[i + 1] === "*") {
+          depth++;
+          i += 2;
+        } else {
+          i++;
+        }
+      }
       out += " ";
       continue;
     }
@@ -94,9 +110,12 @@ function stripLiteralsAndComments(sql: string, opts: LexOptions): string {
     }
     // Strings e identificadores entrecomillados ('' "" ``), con comilla duplicada como escape
     if (c === "'" || c === '"' || c === "`") {
+      const escapes =
+        opts.backslash ||
+        (opts.eStrings === true && c === "'" && /(^|[^A-Za-z0-9_$\u0080-\uFFFF])[Ee]$/.test(sql.slice(Math.max(0, i - 2), i)));
       i++;
       while (i < n) {
-        if (opts.backslash && c !== "`" && sql[i] === "\\") {
+        if (escapes && c !== "`" && sql[i] === "\\") {
           i += 2;
           continue;
         }
@@ -116,11 +135,20 @@ function stripLiteralsAndComments(sql: string, opts: LexOptions): string {
     // Dollar quotes cannot start inside an unquoted identifier (which may contain $).
     // Include non-ASCII identifier characters so SQLite aliases cannot hide statements.
     if (opts.dollar && c === "$" && (i === 0 || !/[A-Za-z0-9_$\u0080-\uFFFF]/.test(sql[i - 1]))) {
-      const tag = sql.slice(i).match(/^\$[A-Za-z_]*\$/);
+      const tag = sql.slice(i).match(/^\$(?:[A-Za-z_\u0080-\uFFFF][A-Za-z0-9_\u0080-\uFFFF]*)?\$/);
       if (tag) {
         const end = sql.indexOf(tag[0], i + tag[0].length);
         i = end === -1 ? n : end + tag[0].length;
         out += "''";
+        continue;
+      }
+    }
+
+    if (opts.tclParams && (c === "$" || c === "@" || c === ":" || c === "#")) {
+      const param = sql.slice(i).match(/^.(?:[A-Za-z0-9_$\u0080-\uFFFF]|::)+\([^)\s]*\)/);
+      if (param) {
+        i += param[0].length;
+        out += "?";
         continue;
       }
     }
@@ -209,7 +237,16 @@ function classifyPragma(cleaned: string): SqlType {
  */
 export function classifySql(sql: string, dialect?: SqlDialect): SqlType {
   const variants = lexVariants(dialect).map((o) => stripLiteralsAndComments(sql, o));
-  const cleaned = variants[0];
+  const types = variants.map((v) => classifyVariant(sql, v, variants, dialect));
+  if (types.includes("ddl")) return "ddl";
+  if (!types.every((t) => t === "read")) return "write";
+  // MySQL/MariaDB ejecutan o ignoran /*! ... */ segun la version del servidor, que no conocemos:
+  // una consulta con comentarios ejecutables nunca se considera lectura.
+  if ((dialect === undefined || dialect === "mysql") && /\/\*M?!/.test(sql)) return "write";
+  return "read";
+}
+
+function classifyVariant(sql: string, cleaned: string, variants: string[], dialect?: SqlDialect): SqlType {
   // Con dialecto desconocido, una palabra peligrosa visible para cualquier motor cuenta.
   const matchesAny = (re: RegExp, ignoreFunctionCalls = false) =>
     variants.some((v) => re.test(ignoreFunctionCalls ? v.replace(FUNCTION_CALL_PATTERN, " ") : v));

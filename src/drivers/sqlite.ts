@@ -60,6 +60,54 @@ export class SQLiteAdapter implements DatabaseDriver {
     return this.db !== null
   }
 
+  /**
+   * Lectura con `query_only` y una sola sentencia (`prepare` ignora lo que venga detras).
+   * Todo es sincrono entre activar y desactivar, asi que no se cuela otra consulta.
+   */
+  async executeReadOnly(sql: string, params?: unknown[]): Promise<QueryResult> {
+    if (!this.db) {
+      throw new Error('No hay conexion SQLite activa')
+    }
+
+    const start = performance.now()
+    const db = this.db as {
+      run: (sql: string) => void
+      prepare: (sql: string, params?: unknown[]) => {
+        step: () => boolean
+        get: () => unknown[]
+        getColumnNames: () => string[]
+        free: () => void
+      }
+    }
+
+    db.run('PRAGMA query_only = 1')
+    try {
+      const statement = db.prepare(sql, params)
+      try {
+        const columns = statement.getColumnNames()
+        const rows: Record<string, unknown>[] = []
+        while (statement.step()) {
+          const values = statement.get()
+          rows.push(Object.fromEntries(columns.map((col, i) => [col, values[i]])))
+        }
+        return {
+          columns: rows.length > 0 ? columns : [],
+          rows,
+          rowCount: rows.length,
+          executionTimeMs: Math.round(performance.now() - start),
+        }
+      } finally {
+        statement.free()
+      }
+    } catch (error) {
+      const executionTimeMs = Math.round(performance.now() - start)
+      const message = error instanceof Error ? error.message : String(error)
+      throw new Error(`Error SQL (${executionTimeMs}ms): ${message}`)
+    } finally {
+      db.run('PRAGMA query_only = 0')
+    }
+  }
+
   async execute(sql: string, params?: unknown[]): Promise<QueryResult> {
     if (!this.db) {
       throw new Error('No hay conexion SQLite activa')

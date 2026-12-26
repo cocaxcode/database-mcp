@@ -27,6 +27,14 @@ describe('transaccion de solo lectura del motor', () => {
 
     await Promise.all([executeRead(driver, 'SELECT 1'), driver.execute('DELETE FROM t')])
 
-    expect(log).toEqual(['START TRANSACTION READ ONLY', 'SELECT 1 LIMIT 100', 'ROLLBACK', 'DELETE FROM t'])
+    expect(log).toEqual([
+      expect.stringContaining('SHOW SESSION VARIABLES'),
+      'SET SESSION TRANSACTION READ ONLY',
+      'START TRANSACTION READ ONLY',
+      'SELECT 1 LIMIT 100',
+      'ROLLBACK',
+      'SET SESSION TRANSACTION READ WRITE',
+      'DELETE FROM t',
+    ])
   })
 })

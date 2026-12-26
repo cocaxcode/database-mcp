@@ -218,7 +218,9 @@ describe('classifySql', () => {
       it('MySQL: comentarios legitimos siguen siendo lectura', () => {
         expect(classifySql('SELECT 1 -- nota\n', 'mysql')).toBe('read')
         expect(classifySql('SELECT 1 # nota', 'mysql')).toBe('read')
-        expect(classifySql('SELECT /*! SQL_NO_CACHE */ 1', 'mysql')).toBe('read')
+        // Los comentarios ejecutables se rechazan: su efecto depende de la version del servidor
+        expect(classifySql('SELECT /*! SQL_NO_CACHE */ 1', 'mysql')).toBe('write')
+        expect(classifySql('SELECT /*+ NO_CACHE */ 1', 'mysql')).toBe('read')
         expect(classifySql('SELECT 1 /* nota; con punto y coma */', 'mysql')).toBe('read')
       })
 

@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.3.10
+
+### Security
+
+- MySQL: read queries now also set the session to read-only, so implicitly committing statements (DDL, GRANT...) are rejected by the server.
+- MySQL: queries containing executable comments (`/*! */`, `/*M! */`) are never classified as reads (optimizer hints `/*+ */` still work).
+- Classifier: every lexical variant must classify as a read; handles nested comments, tagged dollar quotes and `E''` strings (PostgreSQL), Tcl-style parameters (SQLite) and ASCII-only `--` delimiters (MySQL).
+- SQLite: read queries run as a single prepared statement.
+- Reported by Vladislav (@vldvr).
+
 ## 0.3.9
 
 ### Security

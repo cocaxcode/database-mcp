@@ -136,9 +136,11 @@ describe('Query tools', () => {
       await driver.execute('CREATE TABLE t (id INTEGER)')
       const log: string[] = []
       const original = driver.execute.bind(driver)
-      driver.execute = async (sql: string, params?: unknown[]) => {
+      const { db } = driver as unknown as { db: { run: (sql: string) => void } }
+      const run = db.run.bind(db)
+      db.run = (sql: string) => {
         log.push(sql)
-        return original(sql, params)
+        run(sql)
       }
 
       await executeRead(driver, 'SELECT * FROM t')
